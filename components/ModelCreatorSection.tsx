@@ -50,21 +50,13 @@ declare global {
   }
 }
 
-const publicAssetUrl = (path: string) => `${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}${path}`;
-const GLB_MODEL_URL = publicAssetUrl("/3D%20model/d3ecf20e-fbbf-4181-bed8-d1be157917ac_0.glb");
-const JELLYFISH_GLB_URL = publicAssetUrl("/3D%20model/jellyfish_3d_model.glb");
-const CAT_GLB_URL = publicAssetUrl("/3D%20model/orange_cat_textured.glb");
-const OIIA_CAT_GLB_URL = publicAssetUrl("/3D%20model/oiiaioooooiai_cat.glb");
-const COURAGE_GLB_URL = publicAssetUrl("/3D%20model/courage_smiling_textured.glb");
-const DORAEMON_GLB_URL = publicAssetUrl("/3D%20model/doraemon.glb");
-const LUCKY_DORAEMON_GLB_URL = publicAssetUrl("/3D%20model/doraemon_lucky_cat.glb");
-
-function spotifyUrlFromUri(uriOrUrl: string): string | null {
-  const trimmed = uriOrUrl.trim();
-  if (trimmed.startsWith("https://open.spotify.com/")) return trimmed;
-  const match = trimmed.match(/^spotify:(track|playlist|album|episode):([a-zA-Z0-9]+)$/);
-  return match ? `https://open.spotify.com/${match[1]}/${match[2]}` : null;
-}
+const GLB_MODEL_URL = "/3D%20model/d3ecf20e-fbbf-4181-bed8-d1be157917ac_0.glb";
+const JELLYFISH_GLB_URL = "/3D%20model/jellyfish_3d_model.glb";
+const CAT_GLB_URL = "/3D%20model/orange_cat_textured.glb";
+const OIIA_CAT_GLB_URL = "/3D%20model/oiiaioooooiai_cat.glb";
+const COURAGE_GLB_URL = "/3D%20model/courage_smiling_textured.glb";
+const DORAEMON_GLB_URL = "/3D%20model/doraemon.glb";
+const LUCKY_DORAEMON_GLB_URL = "/3D%20model/doraemon_lucky_cat.glb";
 
 const MODEL_COLOR_SWATCHES: { id: string; label: string; hex: string | null }[] = [
   { id: "original", label: "Original", hex: null },
@@ -337,6 +329,7 @@ export default function ModelCreatorSection() {
   const [renderMode, setRenderMode] = useState<RenderMode>("PBR");
   const [modelColor, setModelColor] = useState<string | null>(null);
   const [orbitActive, setOrbitActive] = useState(true);
+  const [animationsEnabled, setAnimationsEnabled] = useState(true);
   const [activeTab, setActiveTab] = useState<"3D Models" | "Textures" | "Background">("3D Models");
   const [activeModel, setActiveModel] = useState("Astronaut");
   const [oiiaCatMode, setOiiaCatMode] = useState(false);
@@ -458,9 +451,7 @@ export default function ModelCreatorSection() {
             }
             if (playingURI && playingURI !== lastTrackUriRef.current) {
               lastTrackUriRef.current = playingURI;
-              const spotifyUrl = spotifyUrlFromUri(playingURI);
-              if (!spotifyUrl) return;
-              fetch(`https://open.spotify.com/oembed?url=${encodeURIComponent(spotifyUrl)}`)
+              fetch(`/api/spotify-oembed?uri=${encodeURIComponent(playingURI)}`)
                 .then((res) => (res.ok ? res.json() : null))
                 .then((data: { title?: string | null } | null) => {
                   if (!cancelled && data?.title) {
@@ -889,7 +880,7 @@ export default function ModelCreatorSection() {
                   ? { backgroundColor: customBgColor }
                   : !selectedBgPreset?.gradient && tempMode === "SAKURA"
                     ? {
-                      backgroundImage: `url('${publicAssetUrl("/images/cherry_blossom_bg.jpg")}')`,
+                      backgroundImage: "url('/images/cherry_blossom_bg.jpg')",
                       backgroundSize: "cover",
                       backgroundPosition: "center",
                     }
@@ -928,6 +919,18 @@ export default function ModelCreatorSection() {
                   >
                     {orbitActive ? "↻ 360° ORBIT ACTIVE" : "⏸ ORBIT PAUSED"}
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setAnimationsEnabled((prev) => !prev)}
+                    aria-pressed={animationsEnabled}
+                    className={`cursor-pointer rounded-full border px-2.5 py-0.5 text-[8px] font-semibold tracking-wider uppercase shadow-sm transition ${
+                      animationsEnabled
+                        ? "border-emerald-300/80 bg-emerald-50/85 text-emerald-700 hover:bg-white"
+                        : "border-white/80 bg-white/60 text-slate-500 hover:bg-white"
+                    }`}
+                  >
+                    {animationsEnabled ? "✨ ANIMATIONS ON" : "⏸ ANIMATIONS OFF"}
+                  </button>
                 </div>
               </div>
 
@@ -956,6 +959,7 @@ export default function ModelCreatorSection() {
                             : GLB_MODEL_URL
                   }
                   autoRotate={orbitActive && isPlaying}
+                  animationsEnabled={animationsEnabled}
                   renderMode={renderMode}
                   particleStyle="Sand"
                   modelColor={modelColor}

@@ -5,13 +5,12 @@ import { useEffect, useRef } from "react";
 const TOTAL_FRAMES = 151;
 const LERP_FACTOR = 0.24;
 const PRELOAD_CONCURRENCY = 4;
-const BASE_PATH = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
 
 type FrameSource = ImageBitmap | HTMLImageElement;
 
 function getFrameSrc(index: number): string {
   const num = String(index + 1).padStart(3, "0");
-  return `${BASE_PATH}/frames/frame_${num}.jpg`;
+  return `/frames/frame_${num}.jpg`;
 }
 
 function getSourceDimensions(src: FrameSource): { w: number; h: number } {
@@ -62,6 +61,12 @@ export default function ScrollSequenceCanvas({
     };
     motionQuery.addEventListener("change", handleMotionChange);
 
+    const isMobile =
+      window.innerWidth < 768 ||
+      window.matchMedia("(pointer: coarse)").matches;
+    const frameStride = isMobile ? 3 : 1;
+    const concurrency = isMobile ? 3 : PRELOAD_CONCURRENCY;
+
     // Cap backing resolution to keep canvas blit fast on 2x/3x screens
     let cachedMaxScroll = 1;
     let cachedContainerTop = 0;
@@ -77,13 +82,15 @@ export default function ScrollSequenceCanvas({
     const updateCanvasSize = () => {
       const rect = canvas.getBoundingClientRect();
       const rawDpr = window.devicePixelRatio || 1;
-      const dpr = Math.min(rawDpr, 1.25);
-      const maxW = 1440;
+      const dpr = isMobile ? 1 : Math.min(rawDpr, 1.25);
+      const maxW = isMobile ? 720 : 1440;
       const scale = rect.width * dpr > maxW ? maxW / Math.max(1, rect.width) : dpr;
       const nextWidth = Math.max(1, Math.round(rect.width * scale));
       const nextHeight = Math.max(1, Math.round(rect.height * scale));
 
-      if (canvas.width !== nextWidth || canvas.height !== nextHeight) {
+      const widthChanged = canvas.width !== nextWidth;
+      const sigHeightChanged = Math.abs(canvas.height - nextHeight) > 96;
+      if (widthChanged || sigHeightChanged || canvas.height === 0) {
         canvas.width = nextWidth;
         canvas.height = nextHeight;
         needsDrawRef.current = true;
@@ -170,20 +177,24 @@ export default function ScrollSequenceCanvas({
     window.addEventListener("scroll", updateScrollTarget, { passive: true });
     window.addEventListener("resize", handleResize, { passive: true });
 
-    // Progressive preloader with off-thread ImageBitmap decoding
+    // Progressive preloader with off-thread ImageBitmap decoding (keyframe-first, mobile strided)
     const loadOrder: number[] = [0];
     const seen = new Set<number>([0]);
-    for (let i = 0; i < TOTAL_FRAMES; i += 8) {
+    for (let i = 0; i < TOTAL_FRAMES; i += 10) {
       if (!seen.has(i)) {
         seen.add(i);
         loadOrder.push(i);
       }
     }
-    for (let i = 0; i < TOTAL_FRAMES; i++) {
+    for (let i = 0; i < TOTAL_FRAMES; i += frameStride) {
       if (!seen.has(i)) {
         seen.add(i);
         loadOrder.push(i);
       }
+    }
+    if (!seen.has(TOTAL_FRAMES - 1)) {
+      seen.add(TOTAL_FRAMES - 1);
+      loadOrder.push(TOTAL_FRAMES - 1);
     }
 
     let cursor = 0;
@@ -202,13 +213,19 @@ export default function ScrollSequenceCanvas({
 
         if (canCreateBitmap) {
           try {
-            const targetW = Math.min(1280, Math.max(720, canvas.width));
+            const targetW = isMobile
+              ? Math.min(640, Math.max(480, canvas.width))
+              : Math.min(1280, Math.max(720, canvas.width));
             readySource = await window.createImageBitmap(img, {
               resizeWidth: targetW,
               resizeQuality: "low",
             });
           } catch {
-            readySource = img;
+            try {
+              readySource = await window.createImageBitmap(img);
+            } catch {
+              readySource = img;
+            }
           }
         }
 
@@ -232,7 +249,7 @@ export default function ScrollSequenceCanvas({
       };
     };
 
-    for (let i = 0; i < PRELOAD_CONCURRENCY; i++) {
+    for (let i = 0; i < concurrency; i++) {
       loadNext();
     }
 

@@ -4,15 +4,67 @@ import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
-import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { GLTFLoader, type GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { createProceduralModel, type ProceduralModelId } from "./proceduralModels";
 
 THREE.Cache.enabled = true;
 
-const publicAssetUrl = (path: string) => `${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}${path}`;
-const OIIA_CAT_AUDIO_URL = publicAssetUrl("/audio/oiia_cat.mp3");
-const COURAGE_MODEL_URL = publicAssetUrl("/3D%20model/courage_the_cowardly_dog.glb");
-const ANYWHERE_DOOR_MODEL_URL = publicAssetUrl("/3D%20model/doraemon_anywhere_door.glb");
+const sharedGltfLoader = new GLTFLoader();
+const gltfPromiseCache = new Map<string, Promise<GLTF>>();
+
+const PRELOAD_GLB_URLS = [
+  "/3D%20model/jellyfish_3d_model.glb",
+  "/3D%20model/orange_cat_textured.glb",
+  "/3D%20model/doraemon.glb",
+  "/3D%20model/courage_smiling_textured.glb",
+  "/3D%20model/courage_the_cowardly_dog.glb",
+];
+
+function cloneGltfScene(gltf: GLTF): THREE.Group {
+  const cloned = gltf.scene.clone(true);
+  cloned.traverse((child) => {
+    if (child instanceof THREE.Mesh) {
+      child.userData.isCachedGlb = true;
+      if (Array.isArray(child.material)) {
+        child.material = child.material.map((m) => (m ? m.clone() : m));
+      } else if (child.material) {
+        child.material = child.material.clone();
+      }
+    }
+  });
+  return cloned;
+}
+
+function loadGlbCached(
+  url: string,
+  onProgress?: (pct: number) => void
+): Promise<{ scene: THREE.Group; animations: THREE.AnimationClip[] }> {
+  let promise = gltfPromiseCache.get(url);
+  if (!promise) {
+    promise = new Promise<GLTF>((resolve, reject) => {
+      sharedGltfLoader.load(
+        url,
+        (gltf) => resolve(gltf),
+        (progressEvent) => {
+          if (onProgress && progressEvent.total > 0) {
+            onProgress(
+              Math.min(100, Math.round((progressEvent.loaded / progressEvent.total) * 100))
+            );
+          }
+        },
+        (err) => {
+          gltfPromiseCache.delete(url);
+          reject(err);
+        }
+      );
+    });
+    gltfPromiseCache.set(url, promise);
+  }
+  return promise.then((gltf) => ({
+    scene: cloneGltfScene(gltf),
+    animations: gltf.animations ?? [],
+  }));
+}
 
 export type RenderMode = "PBR" | "Hologram" | "Particles";
 export type ParticleStyle = "Sand" | "Mist" | "Spark";
@@ -22,6 +74,7 @@ type GlbModelViewerProps = {
   modelId: string;
   modelUrl: string;
   autoRotate: boolean;
+  animationsEnabled?: boolean;
   renderMode: RenderMode;
   particleStyle: ParticleStyle;
   modelColor: string | null;
@@ -968,6 +1021,7 @@ export default function GlbModelViewer({
   modelId,
   modelUrl,
   autoRotate,
+  animationsEnabled = true,
   renderMode,
   particleStyle,
   modelColor,
@@ -1029,6 +1083,7 @@ export default function GlbModelViewer({
   const sakuraPetalSpriteRef = useRef<THREE.Texture | null>(null);
 
   const autoRotateRef = useRef<boolean>(autoRotate);
+  const animationsEnabledRef = useRef<boolean>(animationsEnabled);
   const renderModeRef = useRef<RenderMode>(renderMode);
   const particleStyleRef = useRef<ParticleStyle>(particleStyle);
   const modelColorRef = useRef<string | null>(modelColor);
@@ -1117,6 +1172,10 @@ export default function GlbModelViewer({
       controlsRef.current.autoRotate = autoRotate;
     }
   }, [autoRotate]);
+
+  useEffect(() => {
+    animationsEnabledRef.current = animationsEnabled;
+  }, [animationsEnabled]);
 
   useEffect(() => {
     ambienceRef.current = ambience;
@@ -1525,7 +1584,7 @@ export default function GlbModelViewer({
     const startOiiaAudio = () => {
       if (!isOiiaCat || disposed) return;
       if (!oiiaAudioRef.current) {
-        const audio = new Audio(OIIA_CAT_AUDIO_URL);
+        const audio = new Audio("/audio/oiia_cat.mp3");
         audio.loop = true;
         audio.preload = "auto";
         oiiaAudioRef.current = audio;
@@ -1610,14 +1669,14 @@ export default function GlbModelViewer({
       modelId === "Doraemon" ||
       (modelId === "Courage" && prevCourageStageRef.current !== 2)
     ) {
-      const loader = new GLTFLoader();
       const targetLoadUrl =
         modelId === "Courage" && prevCourageStageRef.current === 1
-          ? COURAGE_MODEL_URL
+          ? "/3D%20model/courage_the_cowardly_dog.glb"
           : modelUrl;
-      loader.load(
-        targetLoadUrl,
-        (gltf) => {
+      loadGlbCached(targetLoadUrl, (pct) => {
+        if (!disposed) setLoadProgress(pct);
+      })
+        .then((gltf) => {
           if (disposed) return;
           if (modelId === "Orange Cat" && !isOiiaCat) {
             const catUniforms = catAnimUniformsRef.current;
@@ -1682,23 +1741,12 @@ export default function GlbModelViewer({
             });
           }
           mountNormalizedModel(gltf.scene);
-        },
-        (progressEvent) => {
-          if (disposed) return;
-          if (progressEvent.total > 0) {
-            const pct = Math.min(
-              100,
-              Math.round((progressEvent.loaded / progressEvent.total) * 100)
-            );
-            setLoadProgress(pct);
-          }
-        },
-        (err) => {
+        })
+        .catch((err) => {
           if (disposed) return;
           console.error("Failed to load GLB model:", err);
           setLoadError("Unable to load 3D model");
-        }
-      );
+        });
     } else {
       const procedural = createProceduralModel(modelId as ProceduralModelId, {
         courageScared: modelId === "Courage" ? prevCourageStageRef.current === 2 : false,
@@ -1726,18 +1774,18 @@ export default function GlbModelViewer({
     const visObserver =
       "IntersectionObserver" in window
         ? new IntersectionObserver(
-            (entries) => {
-              const visible = entries.some((e) => e.isIntersecting);
-              if (visible && !inViewport && !disposed) {
-                inViewport = true;
-                clock.getDelta();
-                frameId = requestAnimationFrame(animate);
-              } else if (!visible) {
-                inViewport = false;
-              }
-            },
-            { rootMargin: "150px" }
-          )
+          (entries) => {
+            const visible = entries.some((e) => e.isIntersecting);
+            if (visible && !inViewport && !disposed) {
+              inViewport = true;
+              clock.getDelta();
+              frameId = requestAnimationFrame(animate);
+            } else if (!visible) {
+              inViewport = false;
+            }
+          },
+          { rootMargin: "150px" }
+        )
         : null;
     visObserver?.observe(container);
 
@@ -1748,7 +1796,13 @@ export default function GlbModelViewer({
       const elapsed = clock.elapsedTime;
       wireUniformsRef.current.uWireTime.value = elapsed;
 
+      const animOn = animationsEnabledRef.current;
+
       if (isOiiaCat && isLoadedRef.current) {
+        if (!animOn) {
+          meshGroup.position.y = THREE.MathUtils.lerp(meshGroup.position.y, 0, 0.12);
+          meshGroup.rotation.z = THREE.MathUtils.lerp(meshGroup.rotation.z, 0, 0.12);
+        } else {
         let rawEnergy = 0;
         const analyser = oiiaAnalyserRef.current;
         const freqData = oiiaFreqDataRef.current;
@@ -1781,9 +1835,12 @@ export default function GlbModelViewer({
         if (mixerRef.current) {
           mixerRef.current.timeScale = 0.25 + beat * 2.5;
         }
+        }
       }
 
-      mixerRef.current?.update(delta);
+      if (animOn) {
+        mixerRef.current?.update(delta);
+      }
 
       if (holoBaseRef.current && holoBaseRef.current.visible) {
         holoBaseRef.current.rotation.y = elapsed * 0.45;
@@ -1795,7 +1852,25 @@ export default function GlbModelViewer({
         modelPivot.position.y = Math.sin(elapsed * 1.4) * 0.04;
       }
 
-      if (modelId === "Bio Jellyfish" && isLoadedRef.current) {
+      if (!animOn && isLoadedRef.current && !isOiiaCat) {
+        meshGroup.position.x = THREE.MathUtils.lerp(meshGroup.position.x, 0, 0.1);
+        meshGroup.position.y = THREE.MathUtils.lerp(meshGroup.position.y, 0, 0.1);
+        meshGroup.position.z = THREE.MathUtils.lerp(meshGroup.position.z, 0, 0.1);
+        meshGroup.rotation.x = THREE.MathUtils.lerp(meshGroup.rotation.x, 0, 0.1);
+        meshGroup.rotation.y = THREE.MathUtils.lerp(meshGroup.rotation.y, 0, 0.1);
+        meshGroup.rotation.z = THREE.MathUtils.lerp(meshGroup.rotation.z, 0, 0.1);
+        meshGroup.scale.set(1, 1, 1);
+        const cu = catAnimUniformsRef.current;
+        cu.uEarTwitchL.value = THREE.MathUtils.lerp(cu.uEarTwitchL.value, 0, 0.15);
+        cu.uEarTwitchR.value = THREE.MathUtils.lerp(cu.uEarTwitchR.value, 0, 0.15);
+        cu.uTailAmp.value = THREE.MathUtils.lerp(cu.uTailAmp.value, 0, 0.1);
+        cu.uHeadYaw.value = THREE.MathUtils.lerp(cu.uHeadYaw.value, 0, 0.12);
+        cu.uHeadPitch.value = THREE.MathUtils.lerp(cu.uHeadPitch.value, 0, 0.12);
+        cu.uMeowOpen.value = THREE.MathUtils.lerp(cu.uMeowOpen.value, 0, 0.15);
+        cu.uKneadAmp.value = THREE.MathUtils.lerp(cu.uKneadAmp.value, 0, 0.12);
+      }
+
+      if (animOn && modelId === "Bio Jellyfish" && isLoadedRef.current) {
         const nowMs = performance.now();
         const jb = jellyBehaviorRef.current;
         if (jb.nextSwitchAt === 0) {
@@ -1869,7 +1944,7 @@ export default function GlbModelViewer({
         meshGroup.rotation.z = THREE.MathUtils.lerp(meshGroup.rotation.z, tRotZ, lerpF);
       }
 
-      if (modelId === "Courage" && isLoadedRef.current) {
+      if (animOn && modelId === "Courage" && isLoadedRef.current) {
         meshGroup.scale.set(1, 1, 1);
         if (prevCourageStageRef.current === 2) {
           // Smooth startled levitation & dramatic lean-back
@@ -1957,7 +2032,7 @@ export default function GlbModelViewer({
         }
       }
 
-      if (modelId === "Doraemon" && isLoadedRef.current) {
+      if (animOn && modelId === "Doraemon" && isLoadedRef.current) {
         const nowMs = performance.now();
         const db = doraemonBehaviorRef.current;
         if (db.nextSwitchAt === 0) {
@@ -2023,7 +2098,7 @@ export default function GlbModelViewer({
         meshGroup.scale.y = THREE.MathUtils.lerp(meshGroup.scale.y, tScaleY, lerpF);
       }
 
-      if (modelId === "Astronaut" && isLoadedRef.current) {
+      if (animOn && modelId === "Astronaut" && isLoadedRef.current) {
         const nowMs = performance.now();
         const ab = astroBehaviorRef.current;
         if (ab.nextSwitchAt === 0) {
@@ -2088,7 +2163,7 @@ export default function GlbModelViewer({
         meshGroup.rotation.z = THREE.MathUtils.lerp(meshGroup.rotation.z, tRotZ, lerpF);
       }
 
-      if (modelId === "Courage" && isLoadedRef.current) {
+      if (animOn && modelId === "Courage" && isLoadedRef.current) {
         meshGroup.scale.set(1, 1, 1);
         if (prevCourageStageRef.current === 2) {
           // Smooth startled levitation & dramatic lean-back
@@ -2176,7 +2251,7 @@ export default function GlbModelViewer({
         }
       }
 
-      if (modelId === "Doraemon" && isLoadedRef.current) {
+      if (animOn && modelId === "Doraemon" && isLoadedRef.current) {
         const nowMs = performance.now();
         const db = doraemonBehaviorRef.current;
         if (db.nextSwitchAt === 0) {
@@ -2242,7 +2317,7 @@ export default function GlbModelViewer({
         meshGroup.scale.y = THREE.MathUtils.lerp(meshGroup.scale.y, tScaleY, lerpF);
       }
 
-      if (modelId === "Orange Cat" && !isOiiaCat && isLoadedRef.current) {
+      if (animOn && modelId === "Orange Cat" && !isOiiaCat && isLoadedRef.current) {
         const nowMs = performance.now();
         const cb = catBehaviorRef.current;
         if (cb.nextSwitchAt === 0) {
@@ -2491,7 +2566,9 @@ export default function GlbModelViewer({
 
       meshGroup.traverse((child) => {
         if (child instanceof THREE.Mesh) {
-          child.geometry?.dispose();
+          if (!child.userData.isCachedGlb) {
+            child.geometry?.dispose();
+          }
           const wireMat = child.userData.wireMaterial as THREE.Material | undefined;
           wireMat?.dispose();
           const origMat = (child.userData.origMaterial ?? child.material) as
@@ -2500,11 +2577,13 @@ export default function GlbModelViewer({
           const mats = Array.isArray(origMat) ? origMat : [origMat];
           mats.forEach((mat) => {
             if (!mat) return;
-            Object.values(mat).forEach((val) => {
-              if (val instanceof THREE.Texture) {
-                val.dispose();
-              }
-            });
+            if (!child.userData.isCachedGlb) {
+              Object.values(mat).forEach((val) => {
+                if (val instanceof THREE.Texture) {
+                  val.dispose();
+                }
+              });
+            }
             mat.dispose();
           });
         }
@@ -2516,6 +2595,30 @@ export default function GlbModelViewer({
       }
     };
   }, [modelId, modelUrl]);
+
+  // Background warm-up of other GLB models once initial model is loaded (skip on mobile to save data)
+  useEffect(() => {
+    if (!isLoaded) return;
+    if (typeof window !== "undefined" && window.innerWidth < 768) return;
+    let cancelled = false;
+    let idx = 0;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const preloadNext = () => {
+      if (cancelled || idx >= PRELOAD_GLB_URLS.length) return;
+      const url = PRELOAD_GLB_URLS[idx++];
+      if (!gltfPromiseCache.has(url)) {
+        loadGlbCached(url).catch(() => { });
+      }
+      timer = setTimeout(preloadNext, 900);
+    };
+    timer = setTimeout(preloadNext, 900);
+
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [isLoaded]);
 
   useEffect(() => {
     setCourageStage(0);
@@ -2583,41 +2686,42 @@ export default function GlbModelViewer({
     }
 
     let cancelled = false;
-    const loader = new GLTFLoader();
-    loader.load(ANYWHERE_DOOR_MODEL_URL, (gltf) => {
-      if (cancelled || !meshGroupRef.current) return;
-      removeDoor();
+    loadGlbCached("/3D%20model/doraemon_anywhere_door.glb")
+      .then((gltf) => {
+        if (cancelled || !meshGroupRef.current) return;
+        removeDoor();
 
-      const doorModel = gltf.scene;
-      const box = new THREE.Box3().setFromObject(doorModel);
-      const size = new THREE.Vector3();
-      const center = new THREE.Vector3();
-      box.getSize(size);
-      box.getCenter(center);
+        const doorModel = gltf.scene;
+        const box = new THREE.Box3().setFromObject(doorModel);
+        const size = new THREE.Vector3();
+        const center = new THREE.Vector3();
+        box.getSize(size);
+        box.getCenter(center);
 
-      const maxDim = Math.max(size.x, size.y, size.z) || 1;
-      const scale = 2.35 / maxDim;
-      doorModel.scale.setScalar(scale);
-      doorModel.position.set(-center.x * scale, -center.y * scale, -center.z * scale);
+        const maxDim = Math.max(size.x, size.y, size.z) || 1;
+        const scale = 2.35 / maxDim;
+        doorModel.scale.setScalar(scale);
+        doorModel.position.set(-center.x * scale, -center.y * scale, -center.z * scale);
 
-      const doorWrapper = new THREE.Group();
-      doorWrapper.position.set(1.38, 0.04, -0.15);
-      doorWrapper.rotation.y = -0.22;
-      doorWrapper.scale.setScalar(0.01);
-      doorWrapper.add(doorModel);
+        const doorWrapper = new THREE.Group();
+        doorWrapper.position.set(1.38, 0.04, -0.15);
+        doorWrapper.rotation.y = -0.22;
+        doorWrapper.scale.setScalar(0.01);
+        doorWrapper.add(doorModel);
 
-      applyMaterialOverrides(
-        doorWrapper,
-        renderModeRef.current === "Hologram",
-        modelColorRef.current,
-        texturePresetRef.current,
-        wireUniformsRef.current
-      );
+        applyMaterialOverrides(
+          doorWrapper,
+          renderModeRef.current === "Hologram",
+          modelColorRef.current,
+          texturePresetRef.current,
+          wireUniformsRef.current
+        );
 
-      meshGroupRef.current.add(doorWrapper);
-      anywhereDoorGroupRef.current = doorWrapper;
-      anywhereDoorPopStartRef.current = performance.now();
-    });
+        meshGroupRef.current.add(doorWrapper);
+        anywhereDoorGroupRef.current = doorWrapper;
+        anywhereDoorPopStartRef.current = performance.now();
+      })
+      .catch(() => { });
 
     return () => {
       cancelled = true;
@@ -2706,21 +2810,17 @@ export default function GlbModelViewer({
     } else {
       const targetUrl =
         courageStage === 1
-          ? COURAGE_MODEL_URL
+          ? "/3D%20model/courage_the_cowardly_dog.glb"
           : modelUrl;
-      const loader = new GLTFLoader();
-      loader.load(
-        targetUrl,
-        (gltf) => {
+      loadGlbCached(targetUrl)
+        .then((gltf) => {
           if (cancelled) return;
           finalizeCourageSwap(gltf.scene);
-        },
-        undefined,
-        () => {
+        })
+        .catch(() => {
           if (cancelled) return;
           finalizeCourageSwap(createProceduralModel("Courage", { courageScared: false }));
-        }
-      );
+        });
     }
 
     return () => {
@@ -2736,7 +2836,7 @@ export default function GlbModelViewer({
         aria-label={`Interactive 3D ${modelId} viewer`}
       />
 
-      {modelId === "Doraemon" && isLoaded && (
+      {animationsEnabled && modelId === "Doraemon" && isLoaded && (
         <div className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2">
           <span className="inline-flex items-center gap-1.5 rounded-full border border-white/80 bg-white/65 px-2.5 py-0.5 text-[10px] font-semibold tracking-wide text-slate-700 shadow-sm backdrop-blur-md">
             <span>🤖</span>
@@ -2745,7 +2845,7 @@ export default function GlbModelViewer({
         </div>
       )}
 
-      {modelId === "Courage" && isLoaded && (
+      {animationsEnabled && modelId === "Courage" && isLoaded && (
         <div className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2">
           <span className="inline-flex items-center gap-1.5 rounded-full border border-white/80 bg-white/65 px-2.5 py-0.5 text-[10px] font-semibold tracking-wide text-slate-700 shadow-sm backdrop-blur-md">
             <span>{courageStage === 2 ? "😱" : "🐶"}</span>
@@ -2754,7 +2854,7 @@ export default function GlbModelViewer({
         </div>
       )}
 
-      {modelId === "Bio Jellyfish" && isLoaded && (
+      {animationsEnabled && modelId === "Bio Jellyfish" && isLoaded && (
         <div className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2">
           <span className="inline-flex items-center gap-1.5 rounded-full border border-white/80 bg-white/65 px-2.5 py-0.5 text-[10px] font-semibold tracking-wide text-slate-700 shadow-sm backdrop-blur-md">
             <span>🪼</span>
@@ -2763,7 +2863,7 @@ export default function GlbModelViewer({
         </div>
       )}
 
-      {modelId === "Astronaut" && isLoaded && (
+      {animationsEnabled && modelId === "Astronaut" && isLoaded && (
         <div className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2">
           <span className="inline-flex items-center gap-1.5 rounded-full border border-white/80 bg-white/65 px-2.5 py-0.5 text-[10px] font-semibold tracking-wide text-slate-700 shadow-sm backdrop-blur-md">
             <span>🧑‍🚀</span>
@@ -2797,7 +2897,7 @@ export default function GlbModelViewer({
         </div>
       )}
 
-      {modelId === "Orange Cat" && !modelUrl.includes("oiiaioooooiai_cat") && isLoaded && (
+      {animationsEnabled && modelId === "Orange Cat" && !modelUrl.includes("oiiaioooooiai_cat") && isLoaded && (
         <div className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2">
           <span className="inline-flex items-center gap-1.5 rounded-full border border-white/80 bg-white/65 px-2.5 py-0.5 text-[10px] font-semibold tracking-wide text-slate-700 shadow-sm backdrop-blur-md">
             <span>🐾</span>

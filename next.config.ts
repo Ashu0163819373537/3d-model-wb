@@ -1,12 +1,9 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  output: "export",
-  basePath: process.env.NEXT_PUBLIC_BASE_PATH || "",
-  trailingSlash: true,
-  cacheComponents: false,
-  partialPrefetching: false,
-  images: { unoptimized: true },
+  /* config options here */
+  cacheComponents: true,
+  partialPrefetching: true,
   turbopack: {
     rules: {
       "*.css": {
