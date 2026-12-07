@@ -2,7 +2,7 @@
 
 import dynamic from "next/dynamic";
 import { useEffect, useRef, useState } from "react";
-import type { CameraView, ClimateMode, RenderMode } from "./GlbModelViewer";
+import type { ClimateMode, RenderMode } from "./GlbModelViewer";
 
 const GlbModelViewer = dynamic(() => import("./GlbModelViewer"), {
   ssr: false,
@@ -337,8 +337,6 @@ export default function ModelCreatorSection() {
   const [renderMode, setRenderMode] = useState<RenderMode>("PBR");
   const [modelColor, setModelColor] = useState<string | null>(null);
   const [orbitActive, setOrbitActive] = useState(true);
-  const [cameraView, setCameraView] = useState<CameraView>("front");
-  const [viewSignal, setViewSignal] = useState(0);
   const [activeTab, setActiveTab] = useState<"3D Models" | "Textures" | "Background">("3D Models");
   const [activeModel, setActiveModel] = useState("Astronaut");
   const [oiiaCatMode, setOiiaCatMode] = useState(false);
@@ -967,35 +965,7 @@ export default function ModelCreatorSection() {
                   temperature={temperature}
                   climateMode={tempMode}
                   resetSignal={resetSignal}
-                  cameraView={cameraView}
-                  viewSignal={viewSignal}
                 />
-
-                {/* Quick camera views for inspecting the model */}
-                <div className="mt-1 flex flex-wrap items-center justify-center gap-1 rounded-full border border-white/80 bg-white/45 px-2.5 py-1 shadow-sm backdrop-blur-md">
-                  <span className="mr-1 text-[9px] font-semibold tracking-wider text-slate-500 uppercase">
-                    Quick View
-                  </span>
-                  {([
-                    { id: "front", label: "Front" },
-                    { id: "side", label: "Side" },
-                    { id: "top", label: "Top" },
-                  ] as const).map((view) => (
-                    <button
-                      key={view.id}
-                      type="button"
-                      onClick={() => {
-                        setOrbitActive(false);
-                        setCameraView(view.id);
-                        setViewSignal((previous) => previous + 1);
-                      }}
-                      aria-label={`Show ${view.label.toLowerCase()} camera view`}
-                      className="cursor-pointer rounded-full px-2.5 py-0.5 text-[10px] font-medium text-slate-600 transition hover:bg-white hover:text-slate-900"
-                    >
-                      {view.label}
-                    </button>
-                  ))}
-                </div>
 
                 {/* Render Mode Pill: PBR / Hologram / Particles / Reset */}
                 <div className="mt-1 inline-flex flex-wrap items-center justify-center gap-1 rounded-full border border-white/80 bg-white/55 px-2.5 py-1 shadow-sm backdrop-blur-md">
@@ -1025,8 +995,6 @@ export default function ModelCreatorSection() {
                       setCustomBgColor(null);
                       setOrbitActive(true);
                       setIsPlaying(true);
-                      setCameraView("front");
-                      setViewSignal((prev) => prev + 1);
                       setResetSignal((prev) => prev + 1);
                     }}
                     aria-label="Reset 3D view"
