@@ -17,6 +17,7 @@ const ANYWHERE_DOOR_MODEL_URL = publicAssetUrl("/3D%20model/doraemon_anywhere_do
 export type RenderMode = "PBR" | "Hologram" | "Particles";
 export type ParticleStyle = "Sand" | "Mist" | "Spark";
 export type ClimateMode = "COOL" | "WIND" | "RAIN" | "SAKURA";
+export type CameraView = "front" | "side" | "top";
 
 type GlbModelViewerProps = {
   modelId: string;
@@ -31,10 +32,17 @@ type GlbModelViewerProps = {
   temperature: number;
   climateMode: ClimateMode;
   resetSignal: number;
+  cameraView: CameraView;
+  viewSignal: number;
 };
 
 const DEFAULT_CAMERA_POS = new THREE.Vector3(0, 0.35, 3.8);
 const DEFAULT_TARGET = new THREE.Vector3(0, 0, 0);
+const CAMERA_VIEW_POSITIONS: Record<CameraView, THREE.Vector3> = {
+  front: DEFAULT_CAMERA_POS,
+  side: new THREE.Vector3(3.8, 0.35, 0),
+  top: new THREE.Vector3(0, 3.65, 0.55),
+};
 
 type OrigMatState = {
   color: THREE.Color;
@@ -977,6 +985,8 @@ export default function GlbModelViewer({
   temperature,
   climateMode,
   resetSignal,
+  cameraView,
+  viewSignal,
 }: GlbModelViewerProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [loadProgress, setLoadProgress] = useState<number>(0);
@@ -1191,6 +1201,15 @@ export default function GlbModelViewer({
       controlsRef.current.update();
     }
   }, [resetSignal]);
+
+  useEffect(() => {
+    if (viewSignal === 0 || !isLoaded) return;
+    if (cameraRef.current && controlsRef.current) {
+      cameraRef.current.position.copy(CAMERA_VIEW_POSITIONS[cameraView]);
+      controlsRef.current.target.copy(DEFAULT_TARGET);
+      controlsRef.current.update();
+    }
+  }, [cameraView, viewSignal, isLoaded]);
 
   useEffect(() => {
     renderModeRef.current = renderMode;
